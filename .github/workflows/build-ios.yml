@@ -1,4 +1,4 @@
-﻿name: Build Moodm iOS (.ipa)
+name: Build Moodm iOS (.ipa)
 
 on:
   push:
