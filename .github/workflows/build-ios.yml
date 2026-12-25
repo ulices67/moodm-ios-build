@@ -16,6 +16,7 @@ jobs:
     timeout-minutes: 45
     env:
       EXPO_PUBLIC_AUTH_URL: https://moodm-accounts.societext.workers.dev
+      CI: "true"
 
     steps:
       - name: Checkout repository
@@ -28,6 +29,17 @@ jobs:
 
       - name: Install npm dependencies
         run: npm install
+
+      - name: Export standalone iOS JS bundle and assets
+        run: |
+          mkdir -p ios/bundle-out
+          npx expo export:embed \
+            --entry-file index.ts \
+            --platform ios \
+            --dev false \
+            --bundle-output ios/bundle-out/main.jsbundle \
+            --assets-dest ios/bundle-out
+          ls -lh ios/bundle-out/main.jsbundle
 
       - name: Select Xcode
         run: |
@@ -73,16 +85,39 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
 
-      - name: Package .ipa
+      - name: Embed JS bundle, ad-hoc sign frameworks for Sideloadly, and package .ipa
         run: |
-          echo "Creando estructura Payload para .ipa..."
+          set -e
           cd ios
-          rm -rf Payload Moodm.ipa
+          rm -rf Payload ../Moodm.ipa
           mkdir -p Payload
-          cp -R derived_data/Build/Products/Release-iphoneos/Moodm.app Payload/
-          zip -r ../Moodm.ipa Payload
+          cp -a derived_data/Build/Products/Release-iphoneos/Moodm.app Payload/Moodm.app
+
+          # Embed standalone React Native JS bundle + assets
+          cp -a bundle-out/main.jsbundle Payload/Moodm.app/main.jsbundle
+          if [ -d bundle-out/assets ]; then
+            cp -a bundle-out/assets Payload/Moodm.app/assets
+          fi
+
+          # Remove any stray Finder/extended attributes that break iOS signature verification
+          find Payload/Moodm.app -name '.DS_Store' -delete
+          xattr -cr Payload/Moodm.app
+
+          # Bottom-up ad-hoc codesign so every Mach-O binary has a clean LC_CODE_SIGNATURE slot for Sideloadly/AltStore
+          if [ -d Payload/Moodm.app/Frameworks ]; then
+            find Payload/Moodm.app/Frameworks -maxdepth 2 \( -name "*.framework" -o -name "*.dylib" \) | while read -r fw; do
+              echo "Signing framework: $fw"
+              codesign --force --sign - --timestamp=none "$fw"
+            done
+          fi
+          echo "Signing Moodm.app..."
+          codesign --force --sign - --timestamp=none Payload/Moodm.app
+          codesign --verify --deep --strict --verbose=2 Payload/Moodm.app
+
+          zip -ry ../Moodm.ipa Payload
           cd ..
           ls -lh Moodm.ipa
+          shasum -a 256 Moodm.ipa
 
       - name: Upload .ipa artifact
         uses: actions/upload-artifact@v4
@@ -90,5 +125,3 @@ jobs:
           name: Moodm-ipa
           path: Moodm.ipa
           if-no-files-found: error
-
-
