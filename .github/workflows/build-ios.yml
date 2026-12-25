@@ -1,0 +1,94 @@
+﻿name: Build Moodm iOS (.ipa)
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compile with Xcode on macOS
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env:
+      EXPO_PUBLIC_AUTH_URL: https://moodm-accounts.societext.workers.dev
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install npm dependencies
+        run: npm install
+
+      - name: Select Xcode
+        run: |
+          echo "=== Versiones de Xcode disponibles ==="
+          ls -d /Applications/Xcode* || true
+          if [ -d "/Applications/Xcode_26.3.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_26.3.app
+          elif [ -d "/Applications/Xcode_26.2.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_26.2.app
+          elif [ -d "/Applications/Xcode_26.1.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_26.1.app
+          elif [ -d "/Applications/Xcode_26.0.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_26.0.app
+          elif [ -d "/Applications/Xcode.app" ]; then
+            sudo xcode-select -s /Applications/Xcode.app
+          fi
+          xcodebuild -version
+          swift --version
+
+      - name: Setup Ruby and CocoaPods
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.2'
+          bundler-cache: false
+
+      - name: Install CocoaPods dependencies
+        run: |
+          cd ios
+          pod install --repo-update
+
+      - name: Build Xcode Workspace
+        run: |
+          echo "Compilando Moodm Workspace para iPhone (arm64)..."
+          cd ios
+          xcodebuild clean build \
+            -workspace Moodm.xcworkspace \
+            -scheme Moodm \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath derived_data \
+            CODE_SIGN_STYLE="Manual" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package .ipa
+        run: |
+          echo "Creando estructura Payload para .ipa..."
+          cd ios
+          rm -rf Payload Moodm.ipa
+          mkdir -p Payload
+          cp -R derived_data/Build/Products/Release-iphoneos/Moodm.app Payload/
+          zip -r ../Moodm.ipa Payload
+          cd ..
+          ls -lh Moodm.ipa
+
+      - name: Upload .ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Moodm-ipa
+          path: Moodm.ipa
+          if-no-files-found: error
+
+
